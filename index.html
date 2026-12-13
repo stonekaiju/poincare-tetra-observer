@@ -26,7 +26,7 @@
     Opposite faces of the dodecahedron are identified with a 36° twist.<br>
     When the tetrahedron crosses a face it reappears on the opposite face, rotated by 36°.<br>
     The dodecahedron stays fixed; only the tetrahedron moves inside it.
-    <strong>Controls:</strong> WASD or arrow keys to fly, Space/E or Shift for up/down, drag to orbit the fixed view.
+    <strong>Controls:</strong> W/S forward/back, A/D turn, Q/E pitch, drag to orbit the fixed view.
   </div>
   <div id="status">Ready</div>
 
@@ -104,8 +104,13 @@
       window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
       window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 
-      const speed = 1.8;
-      let velocity = new THREE.Vector3();
+      let yawTetra = 0;
+      let pitchTetra = 0;
+
+      function updateTetraOrientation() {
+        tetra.rotation.set(pitchTetra, yawTetra, 0);
+      }
+      updateTetraOrientation();
 
       function checkPortal() {
         for (let fi = 0; fi < faceGroups.length; fi++) {
@@ -124,8 +129,8 @@
             mapped = oppFace.center.clone().add(mapped.sub(oppFace.center).normalize().multiplyScalar(0.15));
 
             tetra.position.copy(mapped);
-            tetra.quaternion.premultiply(twist);
-            velocity.applyQuaternion(twist);
+            yawTetra -= Math.PI / 5;
+            updateTetraOrientation();
             setStatus('Portal crossed — 36° twist applied');
             break;
           }
@@ -171,24 +176,27 @@
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
 
-        const forward = new THREE.Vector3();
-        camera.getWorldDirection(forward);
-        forward.y = 0; forward.normalize();
-        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0,1,0)).normalize();
+        const turnSpeed = 1.6;
+        const moveSpeed = 1.8;
 
-        velocity.set(0, 0, 0);
-        if (keys['w'] || keys['arrowup']) velocity.add(forward);
-        if (keys['s'] || keys['arrowdown']) velocity.sub(forward);
-        if (keys['a'] || keys['arrowleft']) velocity.sub(right);
-        if (keys['d'] || keys['arrowright']) velocity.add(right);
-        if (keys['q'] || keys[' ']) velocity.y += 1;
-        if (keys['e'] || keys['shift']) velocity.y -= 1;
+        if (keys['a'] || keys['arrowleft']) yawTetra += turnSpeed * dt;
+        if (keys['d'] || keys['arrowright']) yawTetra -= turnSpeed * dt;
+        if (keys['q'] || keys['arrowup']) pitchTetra += turnSpeed * dt;
+        if (keys['e'] || keys['arrowdown']) pitchTetra -= turnSpeed * dt;
+        updateTetraOrientation();
 
-        if (velocity.lengthSq() > 0) {
-          velocity.normalize().multiplyScalar(speed * dt);
-          tetra.position.add(velocity);
-          const lookTarget = tetra.position.clone().add(velocity);
-          tetra.lookAt(lookTarget);
+        const forward = new THREE.Vector3(
+          Math.sin(yawTetra) * Math.cos(pitchTetra),
+          Math.sin(pitchTetra),
+          Math.cos(yawTetra) * Math.cos(pitchTetra)
+        );
+
+        if (keys['w']) {
+          tetra.position.addScaledVector(forward, moveSpeed * dt);
+          checkPortal();
+        }
+        if (keys['s']) {
+          tetra.position.addScaledVector(forward, -moveSpeed * dt);
           checkPortal();
         }
 
