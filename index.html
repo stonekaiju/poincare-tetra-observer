@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Poincaré Tetra Observer</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #0a0a12; color: #eee; font-family: system-ui, sans-serif; touch-action: none; }
+    #info {
+      position: absolute; top: 10px; left: 10px; max-width: 420px;
+      background: rgba(0,0,0,0.75); padding: 12px 16px; border-radius: 8px;
+      font-size: 13px; line-height: 1.45; z-index: 10;
+    }
+    #info.minimized { display: none; }
+    #info h1 { margin: 0 0 6px 0; font-size: 16px; color: #a0e0ff; }
+    #toggle { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6); color: #a0e0ff; border: none; border-radius: 4px; padding: 4px 8px; cursor: pointer; z-index: 11; font-size: 12px; }
+    #status { position: absolute; bottom: 10px; right: 10px; color: #aaa; font-size: 12px; pointer-events: none; z-index: 10; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <button id="toggle">Hide info</button>
+  <div id="info">
+    <h1>Poincaré Tetra Observer</h1>
+    Third-person tetrahedron flying through the Poincaré homology sphere.<br>
+    Opposite faces of the dodecahedron are identified with a 36° twist.<br>
+    When the tetrahedron crosses a face it reappears on the opposite face, rotated by 36°.<br>
+    <strong>Controls:</strong> WASD to fly, drag to orbit the view.
+  </div>
+  <div id="status">Ready</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    const statusEl = document.getElementById('status');
+    function setStatus(msg) { statusEl.textContent = msg; }
+
+    try {
+      if (typeof THREE === 'undefined') throw new Error('THREE failed to load');
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0a0a12);
+
+      const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 100);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      document.body.appendChild(renderer.domElement);
+
+      scene.add(new THREE.AmbientLight(0x404060));
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(2, 4, 2);
+      scene.add(dirLight);
+
+      const dodecaGeo = new THREE.DodecahedronGeometry(1.8, 0);
+      const edges = new THREE.EdgesGeometry(dodecaGeo);
+      scene.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0xaaccff })));
+
+      const faceGroups = [];
+      const positions = dodecaGeo.attributes.position.array;
+      const indexArr = dodecaGeo.index ? dodecaGeo.index.array : null;
+      const getVertex = (i) => new THREE.Vector3(positions[i*3], positions[i*3+1], positions[i*3+2]);
+      const triCount = indexArr ? indexArr.length / 3 : positions.length / 9;
+      for (let t = 0; t < triCount; t++) {
+        let ia, ib, ic;
+        if (indexArr) { ia = indexArr[t*3]; ib = indexArr[t*3+1]; ic = indexArr[t*3+2]; }
+        else { ia = t*3; ib = t*3+1; ic = t*3+2; }
+        const va = getVertex(ia), vb = getVertex(ib), vc = getVertex(ic);
+        const n = new THREE.Vector3().crossVectors(vb.clone().sub(va), vc.clone().sub(va)).normalize();
+        if (n.lengthSq() < 1e-6) continue;
+        let found = false;
+        for (const g of faceGroups) {
+          if (g.normal.dot(n) > 0.995) { g.verts.push(va, vb, vc); found = true; break; }
+        }
+        if (!found) faceGroups.push({ normal: n.clone(), verts: [va, vb, vc] });
+      }
+      faceGroups.forEach(g => {
+        const sum = new THREE.Vector3();
+        g.verts.forEach(v => sum.add(v));
+        g.center = sum.multiplyScalar(1 / g.verts.length);
+      });
+
+      const pairs = [];
+      const used = new Set();
+      for (let i = 0; i < faceGroups.length; i++) {
+        if (used.has(i)) continue;
+        for (let j = i + 1; j < faceGroups.length; j++) {
+          if (used.has(j)) continue;
+          if (faceGroups[i].normal.dot(faceGroups[j].normal) < -0.995) {
+            pairs.push([i, j]); used.add(i); used.add(j); break;
+          }
+        }
+      }
+
+      const tetraGeo = new THREE.TetrahedronGeometry(0.28, 0);
+      const tetraMat = new THREE.MeshStandardMaterial({ color: 0xffcc66, emissive: 0x332200, emissiveIntensity: 0.4 });
+      const tetra = new THREE.Mesh(tetraGeo, tetraMat);
+      const tetraEdges = new THREE.EdgesGeometry(tetraGeo);
+      tetra.add(new THREE.LineSegments(tetraEdges, new THREE.LineBasicMaterial({ color: 0xffffff })));
+      scene.add(tetra);
+      tetra.position.set(0, 0, 0);
+
+      const keys = {};
+      window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+      window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+
+      const speed = 1.8;
+      let velocity = new THREE.Vector3();
+
+      function checkPortal() {
+        for (let fi = 0; fi < faceGroups.length; fi++) {
+          const face = faceGroups[fi];
+          const dist = tetra.position.dot(face.normal) - face.center.dot(face.normal);
+          if (dist > 0.02) {
+            const pair = pairs.find(p => p[0] === fi || p[1] === fi);
+            if (!pair) continue;
+            const opp = pair[0] === fi ? pair[1] : pair[0];
+            const oppFace = faceGroups[opp];
+            const n = face.normal;
+
+            let mapped = tetra.position.clone().multiplyScalar(-1);
+            const twist = new THREE.Quaternion().setFromAxisAngle(n, -Math.PI / 5);
+            mapped.applyQuaternion(twist);
+            mapped = oppFace.center.clone().add(mapped.sub(oppFace.center).normalize().multiplyScalar(0.15));
+
+            tetra.position.copy(mapped);
+            tetra.quaternion.premultiply(twist);
+            velocity.applyQuaternion(twist);
+            setStatus('Portal crossed — 36° twist applied');
+            break;
+          }
+        }
+      }
+
+      let isDragging = false, prevX = 0, prevY = 0, yaw = 0.6, pitch = 0.4;
+      function updateCamera() {
+        const dist = 5.5;
+        const target = tetra.position;
+        camera.position.set(
+          target.x + dist * Math.sin(yaw) * Math.cos(pitch),
+          target.y + dist * Math.sin(pitch),
+          target.z + dist * Math.cos(yaw) * Math.cos(pitch)
+        );
+        camera.lookAt(target);
+      }
+
+      renderer.domElement.addEventListener('pointerdown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; });
+      window.addEventListener('pointerup', () => { isDragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!isDragging) return;
+        yaw += (e.clientX - prevX) * 0.008;
+        pitch += (e.clientY - prevY) * 0.008;
+        updateCamera();
+        prevX = e.clientX; prevY = e.clientY;
+      });
+
+      document.getElementById('toggle').addEventListener('click', () => {
+        const info = document.getElementById('info');
+        info.classList.toggle('minimized');
+        document.getElementById('toggle').textContent = info.classList.contains('minimized') ? 'Show info' : 'Hide info';
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      let last = performance.now();
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        forward.y = 0; forward.normalize();
+        const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0,1,0)).normalize();
+
+        velocity.set(0, 0, 0);
+        if (keys['w']) velocity.add(forward);
+        if (keys['s']) velocity.sub(forward);
+        if (keys['a']) velocity.sub(right);
+        if (keys['d']) velocity.add(right);
+        if (keys['q']) velocity.y += 1;
+        if (keys['e']) velocity.y -= 1;
+
+        if (velocity.lengthSq() > 0) {
+          velocity.normalize().multiplyScalar(speed * dt);
+          tetra.position.add(velocity);
+          tetra.lookAt(tetra.position.clone().add(velocity));
+          checkPortal();
+        }
+
+        updateCamera();
+        renderer.render(scene, camera);
+      }
+      updateCamera();
+      animate(performance.now());
+
+    } catch (err) {
+      setStatus('Error: ' + err.message);
+      console.error(err);
+    }
+  </script>
+</body>
+</html>
