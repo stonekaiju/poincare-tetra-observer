@@ -25,7 +25,8 @@
     Third-person tetrahedron flying through the Poincaré homology sphere.<br>
     Opposite faces of the dodecahedron are identified with a 36° twist.<br>
     When the tetrahedron crosses a face it reappears on the opposite face, rotated by 36°.<br>
-    <strong>Controls:</strong> WASD to fly, drag to orbit the view.
+    The dodecahedron stays fixed; only the tetrahedron moves inside it.
+    <strong>Controls:</strong> WASD or arrow keys to fly, Space/E or Shift for up/down, drag to orbit the fixed view.
   </div>
   <div id="status">Ready</div>
 
@@ -134,13 +135,12 @@
       let isDragging = false, prevX = 0, prevY = 0, yaw = 0.6, pitch = 0.4;
       function updateCamera() {
         const dist = 5.5;
-        const target = tetra.position;
         camera.position.set(
-          target.x + dist * Math.sin(yaw) * Math.cos(pitch),
-          target.y + dist * Math.sin(pitch),
-          target.z + dist * Math.cos(yaw) * Math.cos(pitch)
+          dist * Math.sin(yaw) * Math.cos(pitch),
+          dist * Math.sin(pitch),
+          dist * Math.cos(yaw) * Math.cos(pitch)
         );
-        camera.lookAt(target);
+        camera.lookAt(0, 0, 0);
       }
 
       renderer.domElement.addEventListener('pointerdown', e => { isDragging = true; prevX = e.clientX; prevY = e.clientY; });
@@ -177,17 +177,18 @@
         const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0,1,0)).normalize();
 
         velocity.set(0, 0, 0);
-        if (keys['w']) velocity.add(forward);
-        if (keys['s']) velocity.sub(forward);
-        if (keys['a']) velocity.sub(right);
-        if (keys['d']) velocity.add(right);
-        if (keys['q']) velocity.y += 1;
-        if (keys['e']) velocity.y -= 1;
+        if (keys['w'] || keys['arrowup']) velocity.add(forward);
+        if (keys['s'] || keys['arrowdown']) velocity.sub(forward);
+        if (keys['a'] || keys['arrowleft']) velocity.sub(right);
+        if (keys['d'] || keys['arrowright']) velocity.add(right);
+        if (keys['q'] || keys[' ']) velocity.y += 1;
+        if (keys['e'] || keys['shift']) velocity.y -= 1;
 
         if (velocity.lengthSq() > 0) {
           velocity.normalize().multiplyScalar(speed * dt);
           tetra.position.add(velocity);
-          tetra.lookAt(tetra.position.clone().add(velocity));
+          const lookTarget = tetra.position.clone().add(velocity);
+          tetra.lookAt(lookTarget);
           checkPortal();
         }
 
